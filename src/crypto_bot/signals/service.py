@@ -5,11 +5,12 @@ Bot v6.0 訊號生成模組
 功能五：掛單建議
 """
 
-from datetime import datetime, timezone, timedelta
-from core_engine import (
-    analyze_symbol, score_key_zones, find_tp_levels,
-    KeyZone, HKT
-)
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from crypto_bot.analysis.engine import KeyZone, find_tp_levels, score_key_zones
+from crypto_bot.config import HKT
 
 # ─────────────────────────────────────────
 # 輔助函數

@@ -5,14 +5,17 @@ Bot v6.0 核心分析引擎
 入場確認：3M MSS
 """
 
-import time
-import requests
-import numpy as np
-from datetime import datetime, timezone, timedelta
-from dataclasses import dataclass, field
-from typing import Optional
+from __future__ import annotations
 
-HKT = timezone(timedelta(hours=8))
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+import numpy as np
+import requests
+
+from crypto_bot.config import HKT
 
 # ─────────────────────────────────────────
 # 資料拉取
@@ -55,24 +58,6 @@ def fetch_klines(symbol: str, interval: str, limit: int = 300) -> list[dict]:
         except Exception:
             continue
     return []
-
-
-def get_current_price(symbol: str) -> float:
-    """取得現價（Binance 公開數據 API）"""
-    for base in _BINANCE_ENDPOINTS:
-        try:
-            r = requests.get(
-                f"{base}/api/v3/ticker/price",
-                params={"symbol": symbol},
-                timeout=5,
-            )
-            if r.status_code == 200:
-                data = r.json()
-                if "price" in data:
-                    return float(data["price"])
-        except Exception:
-            continue
-    return 0.0
 
 
 # ─────────────────────────────────────────
@@ -217,7 +202,6 @@ def detect_obs(klines: list[dict], timeframe: str, lookback: int = 50) -> list[O
     for i in range(2, len(recent) - 1):
         curr = recent[i]
         prev = recent[i - 1]
-        nxt = recent[i + 1]
 
         # 看漲 OB：下跌蠟燭後緊接上漲突破
         if (prev["close"] < prev["open"] and  # 前一根係陰線
@@ -788,6 +772,33 @@ def find_tp_levels(
 # 完整分析（單一幣種）
 # ─────────────────────────────────────────
 
+_KLINE_REQUESTS = (
+    ("4h", 200),
+    ("1h", 500),
+    ("15m", 300),
+    ("3m", 200),
+)
+
+
+def _fetch_all_klines(symbol: str) -> dict[str, list[dict]]:
+    """Fetch all required timeframes in parallel."""
+    results: dict[str, list[dict]] = {}
+
+    with ThreadPoolExecutor(max_workers=len(_KLINE_REQUESTS)) as executor:
+        futures = {
+            executor.submit(fetch_klines, symbol, interval, limit): interval
+            for interval, limit in _KLINE_REQUESTS
+        }
+        for future in as_completed(futures):
+            interval = futures[future]
+            try:
+                results[interval] = future.result()
+            except Exception:
+                results[interval] = []
+
+    return results
+
+
 def analyze_symbol(symbol: str) -> dict:
     """
     對單一幣種進行完整分析
@@ -795,11 +806,11 @@ def analyze_symbol(symbol: str) -> dict:
     """
     now_ts = int(time.time() * 1000)
 
-    # 拉取 K 線
-    klines_4h = fetch_klines(symbol, "4h", 200)
-    klines_1h = fetch_klines(symbol, "1h", 500)
-    klines_15m = fetch_klines(symbol, "15m", 300)
-    klines_3m = fetch_klines(symbol, "3m", 200)
+    klines = _fetch_all_klines(symbol)
+    klines_4h = klines.get("4h", [])
+    klines_1h = klines.get("1h", [])
+    klines_15m = klines.get("15m", [])
+    klines_3m = klines.get("3m", [])
 
     if not klines_15m or not klines_1h:
         return {}
